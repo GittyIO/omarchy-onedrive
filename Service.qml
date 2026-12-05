@@ -127,12 +127,17 @@ Item {
   function syncNow() { control("restart", 1) }
 
   function openFolder() {
-    Quickshell.execDetached(["uwsm-app", "--", "nautilus", "--new-window", Model.fileUri(syncDir)])
+    // xdg-open uses whatever file manager is the system default (Folio on Omarchy 4.6+),
+    // so this keeps working if Omarchy switches file managers again.
+    Quickshell.execDetached(["uwsm-app", "--", "xdg-open", Model.fileUri(syncDir)])
   }
 
   function openFile(file) {
     if (!file || !file.path) return
-    Quickshell.execDetached(["uwsm-app", "--", "nautilus", "--select", Model.fileUri(String(file.path))])
+    // Show the file's folder (Folio has no "select this file" option).
+    var path = String(file.path)
+    var dir = path.substring(0, path.lastIndexOf("/")) || syncDir
+    Quickshell.execDetached(["uwsm-app", "--", "xdg-open", Model.fileUri(dir)])
   }
 
   function showLog() {

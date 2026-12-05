@@ -37,6 +37,8 @@ Item {
   property bool syncAll: false
   property double bytes: 0
   property var files: []
+  // Files OneDrive keeps skipping or failed on: name, folder, dir (folder to open), reason, time.
+  property var problems: []
   property bool canControl: true
   property bool loaded: false
   property string readError: ""
@@ -65,6 +67,9 @@ Item {
     syncDir = Quickshell.env("HOME") + "/OneDrive"; folderExists = true
     fileCount = 1284; bytes = 2468000000
     folders = []; syncAll = true
+    problems = [
+      { name: "Trip notes: Rome?.txt", folder: "Documents/Travel", dir: "/demo", reason: "badName", time: now - 300 }
+    ]
     files = [
       { name: "Quarterly report.xlsx", folder: "Work/Reports", path: "/demo", kind: "uploaded", failed: false, time: now - 140 },
       { name: "Lease agreement.pdf", folder: "Documents/Home", path: "/demo", kind: "downloaded", failed: false, time: now - 900 },
@@ -98,6 +103,7 @@ Item {
     folders = s.folders
     syncAll = s.syncAll
     files = s.files
+    problems = s.problems
     canControl = s.canControl
     loaded = true
     if (_desired !== -1 && running === (_desired === 1)) _desired = -1
@@ -138,6 +144,14 @@ Item {
     var path = String(file.path)
     var dir = path.substring(0, path.lastIndexOf("/")) || syncDir
     Quickshell.execDetached(["uwsm-app", "--", "xdg-open", Model.fileUri(dir)])
+  }
+
+  // Opens the folder a sync problem comes from, so the file can be renamed or removed.
+  function openProblem(problem) {
+    // status.py only reports folders inside the sync folder; checked again here so a
+    // click can never open anything else.
+    if (!problem || demo || !Model.isInside(String(problem.dir), syncDir)) return
+    Quickshell.execDetached(["uwsm-app", "--", "xdg-open", Model.fileUri(String(problem.dir))])
   }
 
   function showLog() {

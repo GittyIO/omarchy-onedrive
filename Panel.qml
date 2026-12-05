@@ -27,8 +27,10 @@ Panel {
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   readonly property string syncState: onedrive.shownState
+  readonly property int problemCount: onedrive.problems.length
   readonly property bool problem: syncState === "error" || syncState === "notInstalled"
     || syncState === "serviceMissing" || onedrive.readError !== ""
+    || (problemCount > 0 && syncState !== "paused")
   readonly property color barIconColor: problem ? urgent
     : (syncState === "paused" || syncState === "offline" ? Qt.darker(barForeground, 1.55) : barForeground)
 
@@ -42,7 +44,9 @@ Panel {
   readonly property string lastSyncedText: onedrive.lastSync
     ? strings.t("lastSynced").arg(Model.relativeTime(onedrive.lastSync, nowMs, root.timeText)) : ""
   readonly property string statusLine: onedrive.readError !== "" ? strings.t("readFailed")
-    : strings.t("state." + syncState)
+    : problemCount > 0 && syncState === "synced"
+      ? strings.tn("problems.count", problemCount).arg(Commons.I18n.formatNumber(problemCount, 0))
+      : strings.t("state." + syncState)
 
   // "just now" has no %1, and .arg() on it logs a Qt warning on every refresh.
   function timeText(key, n) {
@@ -400,6 +404,41 @@ Panel {
             }
           }
 
+          PanelSeparator { foreground: root.foreground; visible: root.problemCount > 0 }
+
+          // Files OneDrive won't sync. They stay listed until fixed, unlike the client's
+          // pop-ups; clicking one opens its folder so it can be renamed or removed.
+          Column {
+            width: parent.width
+            spacing: Style.space(6)
+            visible: root.problemCount > 0
+
+            PanelSectionHeader {
+              text: strings.t("problems")
+              foreground: root.urgent
+              fontFamily: root.fontFamily
+            }
+
+            Text {
+              width: parent.width
+              text: strings.t("problems.hint")
+              textFormat: Text.PlainText
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+
+            Repeater {
+              model: onedrive.problems
+              ProblemRow {
+                required property var modelData
+                width: parent.width
+                problem: modelData
+              }
+            }
+          }
+
           PanelSeparator { foreground: root.foreground }
 
           Column {
@@ -511,6 +550,86 @@ Panel {
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
           elide: Text.ElideRight
+        }
+      }
+    }
+  }
+
+  component ProblemRow: CursorSurface {
+    id: problemRow
+    property var problem: null
+
+    hasCursor: problemMouse.containsMouse
+    foreground: root.foreground
+    implicitHeight: problemContent.implicitHeight + Style.spacing.rowPaddingX
+
+    MouseArea {
+      id: problemMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: onedrive.openProblem(problemRow.problem)
+    }
+
+    PanelToolTip {
+      visible: problemMouse.containsMouse
+      text: strings.t("problems.open")
+      fontFamily: root.fontFamily
+    }
+
+    RowLayout {
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.leftMargin: Style.space(10)
+      anchors.rightMargin: Style.space(10)
+      spacing: Style.space(8)
+
+      Text {
+        textFormat: Text.PlainText
+        text: Model.glyph(0xF0026) // alert
+        color: root.urgent
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.icon
+        Layout.alignment: Qt.AlignVCenter
+      }
+
+      ColumnLayout {
+        id: problemContent
+        Layout.fillWidth: true
+        spacing: Style.space(1)
+
+        Text {
+          textFormat: Text.PlainText
+          Layout.fillWidth: true
+          text: problemRow.problem ? problemRow.problem.name : ""
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.body
+          elide: Text.ElideMiddle
+        }
+
+        Text {
+          textFormat: Text.PlainText
+          Layout.fillWidth: true
+          text: !problemRow.problem ? "" : strings.t(Model.problemKey(problemRow.problem.reason))
+          color: root.urgent
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
+        }
+
+        Text {
+          textFormat: Text.PlainText
+          Layout.fillWidth: true
+          text: !problemRow.problem ? "" : [
+            problemRow.problem.folder !== "" ? problemRow.problem.folder : strings.t("title"),
+            Model.relativeTime(problemRow.problem.time, root.nowMs, root.timeText)
+          ].filter(function(x) { return x !== "" }).join(" · ")
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          elide: Text.ElideMiddle
         }
       }
     }

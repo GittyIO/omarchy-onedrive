@@ -21,6 +21,7 @@ used = {k for k in used if not k.endswith(".")}  # prefixes completed at runtime
 # Built dynamically from these prefixes in Panel.qml / Model.js.
 used |= {f"state.{s}" for s in ["synced", "syncing", "starting", "paused", "offline", "error", "notInstalled", "serviceMissing"]}
 used |= {f"change.{c}" for c in ["downloaded", "uploaded", "deletedOnline", "deletedLocal", "failed", "changed"]}
+used |= {f"problem.{r}" for r in ["badName", "badSpace", "badChars", "badLink", "unreadable", "tooBig", "noSpace", "caseClash", "failed", "other"]}
 used |= {"time.justNow", "time.minutes", "time.hours", "time.days"}
 
 

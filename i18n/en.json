@@ -66,5 +66,22 @@
   "startAtLogin": "Start syncing at login",
   "startAtLogin.on": "OneDrive starts syncing when you log in. Click to stop that.",
   "startAtLogin.off": "Click to make OneDrive start syncing when you log in.",
-  "startAtLogin.hint": "OneDrive won't start by itself after a restart. It stays paused until you resume it."
+  "startAtLogin.hint": "OneDrive won't start by itself after a restart. It stays paused until you resume it.",
+  "problems": "Sync problems",
+  "problems.count": {
+    "one": "%1 file won't sync",
+    "other": "%1 files won't sync"
+  },
+  "problems.hint": "OneDrive is skipping these. Click one to open its folder, then rename or remove it.",
+  "problems.open": "Open the folder this file is in",
+  "problem.badName": "Name has a character OneDrive doesn't allow: \\ / : * ? \" < > |",
+  "problem.badSpace": "Name starts or ends with a space, which OneDrive doesn't allow",
+  "problem.badChars": "Name has unusual characters OneDrive can't store",
+  "problem.badLink": "Shortcut (symbolic link) that points to nothing",
+  "problem.unreadable": "Can't be read: check its permissions, or it may be damaged",
+  "problem.failed": "Upload or download failed",
+  "problem.other": "OneDrive couldn't sync this file",
+  "problem.tooBig": "Too big: larger than OneDrive allows for one file",
+  "problem.noSpace": "Your OneDrive is full, so this new file can't be uploaded",
+  "problem.caseClash": "OneDrive already has an item with the same name in different capital letters"
 }

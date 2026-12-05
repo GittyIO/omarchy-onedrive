@@ -192,5 +192,109 @@ class UsageCache(unittest.TestCase):
         self.assertEqual(self.usage(500, 1000), (10, 100))
 
 
+class SyncProblems(unittest.TestCase):
+    """Files the client skips or fails on, so the panel can list them and open their folder."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.realpath(self.tmp.name)
+        os.makedirs(os.path.join(self.root, "Main", "Travel", "RAT 2026"))
+        self.bad = "Main/Travel/RAT 2026/https:--www.booking.com-index.en-gb.html?.txt"
+        open(os.path.join(self.root, self.bad), "w").close()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def problems(self, lines, start=NOW - 100):
+        entries = [(start + i, line) for i, line in enumerate(lines)]
+        return status.sync_problems(entries, status.read_journal(entries)[4], self.root)
+
+    def test_invalid_name_from_the_real_log(self):
+        # The client sometimes glues this onto the end of its "Scanning..." progress line.
+        found = self.problems([
+            "Scanning the local file system '~/OneDrive' for new data to upload .Skipping item - invalid name "
+            "(Microsoft Naming Convention): ./" + self.bad,
+        ])
+        self.assertEqual(len(found), 1)
+        p = found[0]
+        self.assertEqual(p["name"], "https:--www.booking.com-index.en-gb.html?.txt")
+        self.assertEqual(p["folder"], "Main/Travel/RAT 2026")
+        self.assertEqual(p["dir"], os.path.join(self.root, "Main/Travel/RAT 2026"))
+        self.assertEqual(p["reason"], "badName")
+
+    def test_repeats_are_listed_once_with_the_latest_time(self):
+        line = "Skipping item - invalid name (Microsoft Naming Convention): ./" + self.bad
+        found = self.problems([line, line, line])
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["time"], NOW - 98)
+
+    def test_renamed_or_deleted_file_clears_the_problem(self):
+        os.remove(os.path.join(self.root, self.bad))
+        self.assertEqual(self.problems(["Skipping item - invalid name (Microsoft Naming Convention): ./" + self.bad]), [])
+
+    def test_clears_once_the_client_scans_again_without_reporting_it(self):
+        line = "Skipping item - invalid name (Microsoft Naming Convention): ./" + self.bad
+        scan = "Scanning the local file system '~/OneDrive' for new data to upload ..."
+        self.assertEqual(len(self.problems([line, scan])), 1)  # one scan may still be on its way to it
+        self.assertEqual(self.problems([line, scan, scan]), [])
+        self.assertEqual(len(self.problems([line, scan, scan, line])), 1)  # reported again: back
+
+    def test_stays_listed_while_syncing_is_paused(self):
+        # No scans while paused, however long ago it was reported.
+        line = "Skipping item - invalid name (Microsoft Naming Convention): ./" + self.bad
+        self.assertEqual(len(self.problems([line], start=NOW - 7 * 24 * 3600)), 1)
+
+    def test_problem_lines_are_not_reported_as_sync_errors(self):
+        _, _, err_at, err, _ = journal([
+            "Skipping uploading this file as it cannot be read (file permissions or file corruption): a/b.txt"])
+        self.assertEqual((err_at, err), (0, ""))
+
+    def test_reasons(self):
+        for text, reason in [
+            ("Skipping item - invalid name (Contains an invalid whitespace character): ", "badSpace"),
+            ("Skipping item - invalid name (Contains HTML ASCII Code): ", "badChars"),
+            ("Skipping item - invalid UTF sequence: ", "badChars"),
+            ("Skipping item - invalid symbolic link: ", "badLink"),
+            ("Skipping uploading this file as it cannot be read (file permissions or file corruption): ", "unreadable"),
+            ("Skipping uploading this new file as it exceeds the maximum size allowed by Microsoft OneDrive: ", "tooBig"),
+            ("Skipping uploading this new file as it exceeds the available free space on Microsoft OneDrive: ", "noSpace"),
+            ("Skipping uploading this new file due to 'case-insensitive match': ", "caseClash"),
+        ]:
+            with self.subTest(reason=reason):
+                self.assertEqual(self.problems([text + self.bad])[0]["reason"], reason)
+
+    def test_failed_transfer_until_a_later_success(self):
+        failed = self.problems(["Uploading new file: Main/Travel/x.pdf ... failed!"])
+        self.assertEqual([(p["name"], p["reason"]) for p in failed], [("x.pdf", "failed")])
+        self.assertEqual(failed[0]["dir"], os.path.join(self.root, "Main/Travel"))
+        self.assertEqual(self.problems([
+            "Uploading new file: Main/Travel/x.pdf ... failed!",
+            "Uploading new file: Main/Travel/x.pdf ... done",
+        ]), [])
+
+    def test_folder_to_open_stays_inside_the_onedrive_folder(self):
+        # A missing folder opens its nearest existing parent; a path that climbs out opens the root.
+        found = self.problems(["Downloading file: Gone/Deeper/y.pdf ... failed!"])
+        self.assertEqual(found[0]["dir"], self.root)
+        found = self.problems(["Downloading file: ../../etc/z.conf ... failed!"])
+        self.assertEqual(found[0]["dir"], self.root)
+
+    def test_ordinary_skips_are_not_problems(self):
+        self.assertEqual(self.problems([
+            "Skipping file - excluded by sync_list config: Other/a.txt",
+            "Skipping path - excluded by skip_dir config: .cache",
+        ]), [])
+
+    def test_symlinked_folder_pointing_outside_opens_the_root(self):
+        import tempfile
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        outside = other.name
+        os.symlink(outside, os.path.join(self.root, "Link"))
+        found = self.problems(["Downloading file: Link/y.pdf ... failed!"])
+        self.assertEqual(found[0]["dir"], self.root)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,7 @@
 // tested with plain JavaScript.
 
 var STATES = ["synced", "syncing", "starting", "paused", "offline", "error", "notInstalled", "serviceMissing"]
+var PROBLEM_REASONS = ["badName", "badSpace", "badChars", "badLink", "unreadable", "tooBig", "noSpace", "caseClash", "failed"]
 
 function parseStatus(raw) {
   try {
@@ -23,6 +24,19 @@ function parseStatus(raw) {
         time: toInt(f.time)
       })
     }
+    var problems = []
+    var plist = Array.isArray(data.problems) ? data.problems.slice(0, 20) : []
+    for (var j = 0; j < plist.length; j++) {
+      var p = plist[j]
+      if (!p || typeof p !== "object") continue
+      problems.push({
+        name: clip(p.name, 200),
+        folder: clip(p.folder, 300),
+        dir: pathText(p.dir),
+        reason: PROBLEM_REASONS.indexOf(String(p.reason)) >= 0 ? String(p.reason) : "other",
+        time: toInt(p.time)
+      })
+    }
     var folders = Array.isArray(data.folders) ? data.folders.slice(0, 20).map(function(x) { return clip(x, 120) }) : []
     return {
       ok: true,
@@ -39,6 +53,7 @@ function parseStatus(raw) {
       fileCount: toInt(data.fileCount),
       bytes: toInt(data.bytes),
       files: files,
+      problems: problems,
       canControl: data.canControl !== false
     }
   } catch (err) {
@@ -49,6 +64,19 @@ function parseStatus(raw) {
 function clip(value, max) {
   var text = String(value === undefined || value === null ? "" : value).replace(/\s+/g, " ").trim()
   return text.length > max ? text.substring(0, max - 1) + "…" : text
+}
+
+// A folder path is used as-is (clip() would merge double spaces); only its length is capped.
+function pathText(value) {
+  var text = typeof value === "string" ? value : ""
+  return text.length <= 4096 && text.indexOf("\n") < 0 ? text : ""
+}
+
+// True when path is folder itself or somewhere inside it.
+function isInside(path, folder) {
+  var base = String(folder || "").replace(/\/+$/, "")
+  var p = String(path || "")
+  return base !== "" && (p === base || p.indexOf(base + "/") === 0)
 }
 
 function toInt(value) {
@@ -107,6 +135,10 @@ function kindKey(kind, failed) {
   if (kind === "deletedOnline") return "change.deletedOnline"
   if (kind === "deletedLocal") return "change.deletedLocal"
   return "change.changed"
+}
+
+function problemKey(reason) {
+  return "problem." + (PROBLEM_REASONS.indexOf(String(reason)) >= 0 ? String(reason) : "other")
 }
 
 function fileUri(path) {

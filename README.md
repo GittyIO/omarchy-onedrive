@@ -27,7 +27,8 @@ Click it to open the panel:
 - **Status and last sync time**, with a switch to pause or resume syncing.
 - **Buttons** to open the OneDrive folder, sync now, show the sync log, and choose folders.
 - **Where your files are** and how much space they take on this computer.
-- **Recent changes**: files downloaded, uploaded or deleted since you logged in. Click one to show it in Files.
+- **Sync problems**: files OneDrive keeps skipping or failed to upload or download, such as a name with `:` or `?` in it, with the reason in plain words. They stay listed until fixed (or the client stops reporting them for an hour), unlike the client's own pop-ups, and the bar icon turns red meanwhile. Click one to open its folder in your file manager.
+- **Recent changes**: files downloaded, uploaded or deleted since you logged in. Click one to open its folder in your file manager.
 
 Right-click the icon to refresh, middle-click to open the OneDrive folder.
 In the panel: **O** open folder, **S** sync now, **P** pause/resume, **L** log,
@@ -98,7 +99,8 @@ Apart from the picker, the widget only reads local information and never changes
 
 - The client's systemd unit (running or not), via `systemctl`.
 - The client's `monitor-status.json` (client v2.5.10 and later), for the sync state.
-- The client's log in the journal, for recent file changes and error messages.
+- The client's log in the journal, for recent file changes, error messages and files it won't sync.
+- Whether a file it won't sync is still there, so a renamed or deleted file drops off the list.
 - The client's `config` and `sync_list`, and the size of your OneDrive folder on disk.
 
 Pause, resume and sync now are `systemctl --user stop/start/restart` on the client's unit.

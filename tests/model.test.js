@@ -7,7 +7,7 @@ const assert = require("assert")
 // Model.js is a QML ".pragma library" file; drop the pragma and load it as plain JS.
 const source = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8").replace(/^\.pragma library\s*$/m, "")
 const Model = {}
-vm.runInNewContext(source + "\nObject.assign(exports, { parseStatus, clip, toInt, relativeTime, sizeText, statusSymbol, fileGlyph, kindKey, fileUri })",
+vm.runInNewContext(source + "\nObject.assign(exports, { parseStatus, clip, toInt, relativeTime, sizeText, statusSymbol, fileGlyph, kindKey, problemKey, fileUri, isInside, pathText })",
   { exports: Model, String, Math, Number, JSON, Array, isFinite })
 
 let passed = 0
@@ -101,6 +101,37 @@ test("change kinds map to translation keys", () => {
   assert.strictEqual(Model.kindKey("downloaded", false), "change.downloaded")
   assert.strictEqual(Model.kindKey("uploaded", true), "change.failed")
   assert.strictEqual(Model.kindKey("weird", false), "change.changed")
+})
+
+test("sync problems are checked and clipped", () => {
+  const raw = JSON.stringify({ problems: [
+    { name: "a?.txt", folder: "Main/Travel", dir: "/home/u/OneDrive/Main/Travel", reason: "badName", time: 1800000000 },
+    { name: "x", folder: "", dir: "/home/u/OneDrive", reason: "<b>evil</b>", time: "soon" },
+    "not an object"
+  ] })
+  const problems = Model.parseStatus(raw).problems
+  assert.strictEqual(problems.length, 2)
+  assert.strictEqual(problems[0].reason, "badName")
+  assert.strictEqual(problems[0].dir, "/home/u/OneDrive/Main/Travel")
+  assert.strictEqual(problems[1].reason, "other")
+  assert.strictEqual(problems[1].time, 0)
+  assert.strictEqual(Model.parseStatus("{}").problems.length, 0)
+})
+
+test("problem reasons map to translation keys", () => {
+  assert.strictEqual(Model.problemKey("badName"), "problem.badName")
+  assert.strictEqual(Model.problemKey("other"), "problem.other")
+})
+
+test("problem folders keep their spacing and must stay inside the OneDrive folder", () => {
+  const p = Model.parseStatus(JSON.stringify({ problems: [{ dir: "/home/u/OneDrive/Two  spaces ", reason: "tooBig" }] })).problems[0]
+  assert.strictEqual(p.dir, "/home/u/OneDrive/Two  spaces ")
+  assert.strictEqual(p.reason, "tooBig")
+  assert.ok(Model.isInside("/home/u/OneDrive/a", "/home/u/OneDrive/"))
+  assert.ok(Model.isInside("/home/u/OneDrive", "/home/u/OneDrive"))
+  assert.ok(!Model.isInside("/home/u/OneDrive2/a", "/home/u/OneDrive"))
+  assert.ok(!Model.isInside("/etc", "/home/u/OneDrive"))
+  assert.ok(!Model.isInside("/etc", ""))
 })
 
 console.log(passed + " model tests passed")

@@ -24,7 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import onedrive_config as cfg  # noqa: E402
 
 MAX_TEXT = 300
-JOURNAL_LINES = 600
+# Enough for a few of the client's 5-minute scans even after a busy sync.
+JOURNAL_LINES = 3000
 SYNCING_STALE_SECS = 15 * 60
 MAX_WALK_FILES = 200_000
 USAGE_TTL_SECS = 5 * 60
@@ -39,6 +40,33 @@ CHANGE_PREFIXES = [
     ("Deleting item from Microsoft OneDrive: ", "deletedOnline"),
     ("Deleting local file: ", "deletedLocal"),
     ("Trying to delete local file: ", "deletedLocal"),
+]
+
+# Files the client refuses or fails on. It logs them again on every scan of the
+# sync folder, so a problem it hasn't mentioned for this many scans is gone.
+# While syncing is paused there are no scans, and the list stays as it was.
+PROBLEM_CLEARS_AFTER_SCANS = 2
+SCAN_START = "Scanning the local file system '"
+MAX_PROBLEMS = 20
+# "Skipping item - invalid name (<why>): <path>"
+INVALID_NAME = re.compile(r"Skipping item - invalid name \(([^)]*)\): (.+)$")
+INVALID_NAME_REASONS = {
+    "Microsoft Naming Convention": "badName",
+    "Contains an invalid whitespace character": "badSpace",
+}
+PROBLEM_MARKERS = [
+    ("Skipping move - the new name cannot be used on Microsoft OneDrive. The existing online copy has been preserved: ", "badName"),
+    ("Skipping item - invalid character encoding sequence: ", "badChars"),
+    ("Skipping move - invalid character encoding sequence: ", "badChars"),
+    ("Skipping item - invalid UTF sequence: ", "badChars"),
+    ("Skipping item - invalid symbolic link: ", "badLink"),
+    ("Skipping uploading this new file as it exceeds the maximum size allowed by Microsoft OneDrive:", "tooBig"),
+    ("Skipping uploading this modified file as it exceeds the maximum size allowed by Microsoft OneDrive:", "tooBig"),
+    ("Skipping uploading this new file as it exceeds the available free space on Microsoft OneDrive:", "noSpace"),
+    ("Skipping uploading this new file due to 'case-insensitive match':", "caseClash"),
+    ("Skipping creating this directory online due to 'case-insensitive match':", "caseClash"),
+    ("Skipping processing this file as it cannot be read (file permissions or file corruption): ", "unreadable"),
+    ("Skipping uploading this file as it cannot be read (file permissions or file corruption): ", "unreadable"),
 ]
 
 ERROR_MARKERS = ("error", "failed", "unable to", "cannot ", "authentication", "invalid_grant", "access denied")
@@ -202,9 +230,89 @@ def read_journal(entries):
                     changes.append({"path": rel, "kind": kind, "failed": failed, "time": stamp})
                 break
         else:
-            if any(m in lower for m in ERROR_MARKERS) and not any(i in lower for i in IGNORED_ERROR_LINES):
+            if (any(m in lower for m in ERROR_MARKERS) and not any(i in lower for i in IGNORED_ERROR_LINES)
+                    and not problem_in(text)[0]):
                 last_error_at, last_error = stamp, clip(text)
     return last_start, last_complete, last_error_at, last_error, changes
+
+
+def relative_path(path, root):
+    """A path from the log ("./a/b", "a/b" or "<root>/a/b") relative to the sync folder."""
+    path = path.strip()
+    if os.path.isabs(path):
+        if not path.startswith(root.rstrip("/") + "/"):
+            return ""
+        path = path[len(root.rstrip("/")) + 1:]
+    while path.startswith("./"):
+        path = path[2:]
+    return path.strip("/")
+
+
+def folder_to_open(root, rel):
+    """The nearest existing folder of rel inside root, never a folder outside it."""
+    real_root = os.path.realpath(root)
+    current = os.path.realpath(os.path.join(real_root, os.path.dirname(rel)))
+    while current != real_root:
+        if not current.startswith(real_root + "/"):
+            break
+        if os.path.isdir(current):
+            # Spelled under root as configured, which is what the panel compares against.
+            return os.path.join(root, os.path.relpath(current, real_root))
+        current = os.path.dirname(current)
+    return root
+
+
+def problem_in(text):
+    """(reason, path) when a log line reports a file the client won't sync, else ("", "")."""
+    match = INVALID_NAME.search(text)
+    if match:
+        return INVALID_NAME_REASONS.get(match.group(1), "badChars"), match.group(2)
+    for marker, reason in PROBLEM_MARKERS:
+        at = text.find(marker)
+        if at >= 0:
+            return reason, text[at + len(marker):]
+    return "", ""
+
+
+def sync_problems(entries, changes, root):
+    """Files the client keeps skipping or failed to transfer, newest first, for the panel to list.
+
+    A problem stays listed until the file is gone (renamed, moved or deleted), a
+    later transfer of it succeeds, or the client scans the folder
+    PROBLEM_CLEARS_AFTER_SCANS times without reporting it again."""
+    latest = {}  # relative path -> (time last reported, reason)
+    scans = []
+    for stamp, message in entries:
+        text = message.strip()
+        if SCAN_START in text:
+            scans.append(stamp)
+        reason, path = problem_in(text)
+        rel = relative_path(path, root) if reason else ""
+        if rel:
+            latest[rel] = (stamp, reason)
+    for change in changes:  # in log order, so a later success replaces an earlier failure
+        rel = relative_path(change["path"], root)
+        if rel:
+            if change["failed"]:
+                latest[rel] = (change["time"], "failed")
+            elif rel in latest and latest[rel][1] == "failed":
+                del latest[rel]
+
+    problems = []
+    for rel, (stamp, reason) in latest.items():
+        if sum(1 for scan in scans if scan > stamp) >= PROBLEM_CLEARS_AFTER_SCANS:
+            continue  # the client has looked again and no longer reports it
+        if reason != "failed" and not os.path.lexists(os.path.join(root, rel)):
+            continue  # renamed, moved or deleted since: nothing left to fix
+        problems.append({
+            "name": clip(os.path.basename(rel)),
+            "folder": clip(os.path.dirname(rel)),
+            "dir": folder_to_open(root, rel),  # not clip(): spacing in a path matters
+            "reason": reason,
+            "time": int(stamp),
+        })
+    problems.sort(key=lambda p: p["time"], reverse=True)
+    return problems[:MAX_PROBLEMS]
 
 
 def read_monitor_status(confdir, main_pid):
@@ -289,7 +397,9 @@ def main():
         main_pid = 0
 
     root = cfg.sync_dir(confdir)
-    journal = read_journal(journal_entries(scope, service))
+    entries = journal_entries(scope, service)
+    journal = read_journal(entries)
+    problems = sync_problems(entries, journal[4], root) if os.path.isdir(root) else []
     monitor = read_monitor_status(confdir, main_pid) if running else None
     unit_found = props.get("LoadState", "loaded") != "not-found"
     state, last_sync, problem = decide_state(installed, running, monitor, journal, time.time(), unit_found)
@@ -327,6 +437,7 @@ def main():
         "fileCount": count,
         "bytes": size,
         "files": recent,
+        "problems": problems,
         "canControl": scope == "user",
     }))
     return 0
